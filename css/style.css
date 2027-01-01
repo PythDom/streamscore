@@ -127,6 +127,8 @@ body {
   user-select: none;
 }
 
+.provider-chip[hidden] { display: none; }
+
 .sort-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; font-size: 0.9rem; }
 #sort-select,
 #genre-select,
@@ -309,6 +311,7 @@ body {
 .badge-netflix { background: #e50914; }
 .badge-prime { background: #00a8e1; color: #062935; }
 .badge-disney { background: #113ccf; }
+.badge-auvio { background: #00695c; }
 
 .modal-overlay {
   position: fixed;

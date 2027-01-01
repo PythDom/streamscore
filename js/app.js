@@ -10,6 +10,7 @@
     regionInput: document.getElementById('region-input'),
     saveSettings: document.getElementById('save-settings'),
     providerFilters: document.getElementById('provider-filters'),
+    auvioChip: document.getElementById('auvio-chip'),
     hideUnavailable: document.getElementById('hide-unavailable'),
     hideSeen: document.getElementById('hide-seen'),
     hideSkip: document.getElementById('hide-skip'),
@@ -41,11 +42,12 @@
     catalog: null, // pre-built catalogue for the region (see scripts/build-catalog.mjs), or null
     catalogMeta: null,
     shown: 0, // how many catalogue cards are currently revealed
+    auvio: new Map(), // tmdb id -> { until, url } for films currently on RTBF Auvio (Belgian catalogue)
   };
 
   const CATALOG_PAGE_SIZE = 48;
   const POSTER_BASE = 'https://image.tmdb.org/t/p/w342';
-  const SERVICE_KEYS = ['netflix', 'prime', 'disney'];
+  const SERVICE_KEYS = ['netflix', 'prime', 'disney', 'auvio'];
 
   let searchDebounce = null;
 
@@ -111,8 +113,15 @@
 
   // Catalogue entries already carry scores, genres, services, runtime and companies (as indexes into the
   // file's list of company names), so they need no per-movie requests.
+  // The catalogue is rebuilt once a day, so an Auvio film can run out in between: check the end date here.
+  function auvioInfo(c) {
+    if (!(c.s || []).includes('auvio') || Date.parse(c.x) < Date.now()) return null;
+    return { until: c.x, url: `https://auvio.rtbf.be${c.a}` };
+  }
+
   function normalizeFromCatalog(c, companyNames) {
-    const services = c.s || [];
+    const auvio = auvioInfo(c);
+    const services = (c.s || []).filter((k) => k !== 'auvio' || auvio);
     return {
       id: `tmdb-${c.id}`,
       tmdbId: c.id,
@@ -128,6 +137,7 @@
       companies: (c.k || []).map((i) => companyNames[i]).filter(Boolean),
       plot: null,
       badges: Object.fromEntries(SERVICE_KEYS.map((k) => [k, services.includes(k)])),
+      auvio,
     };
   }
 
@@ -186,6 +196,14 @@
     } else {
       movie.badges = {};
     }
+    return markAuvio(movie);
+  }
+
+  // TMDB's Auvio data is badly out of date, so search results take it from the catalogue instead.
+  function markAuvio(movie) {
+    const auvio = state.auvio.get(movie.tmdbId) || null;
+    movie.auvio = auvio;
+    movie.badges = { ...movie.badges, auvio: Boolean(auvio) };
     return movie;
   }
 
@@ -205,12 +223,12 @@
 
   // ---- Fetch orchestration ---------------------------------------------
 
-  // Only the netflix/prime/disney checkboxes carry a value attribute; the
+  // Only the streaming-service checkboxes carry a value attribute; the
   // other chips in the same container (hide/only filters) must not count.
   function selectedProviders() {
-    return Array.from(
-      els.providerFilters.querySelectorAll('input[type=checkbox][value]:checked')
-    ).map((cb) => cb.value);
+    return Array.from(els.providerFilters.querySelectorAll('input[type=checkbox][value]:checked'))
+      .filter((cb) => !cb.closest('label').hidden)
+      .map((cb) => cb.value);
   }
 
   function ratedOnlyActive() {
@@ -474,7 +492,24 @@
   }
 
   function badgeLabel(key) {
-    return { netflix: 'Netflix', prime: 'Prime Video', disney: 'Disney+' }[key] || key;
+    return { netflix: 'Netflix', prime: 'Prime Video', disney: 'Disney+', auvio: 'Auvio' }[key] || key;
+  }
+
+  // "2 Jan": Auvio films are only there for a while. Open-ended ones (years ahead) get no date.
+  function auvioUntil(auvio) {
+    const end = new Date(auvio && auvio.until);
+    if (Number.isNaN(end.getTime()) || end.getTime() - Date.now() > 365 * 24 * 60 * 60 * 1000) return '';
+    return end.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  }
+
+  function serviceBadges(movie) {
+    return Object.entries(movie.badges || {})
+      .filter(([, on]) => on)
+      .map(([key]) => {
+        const until = key === 'auvio' ? auvioUntil(movie.auvio) : '';
+        return `<span class="badge badge-${key}">${badgeLabel(key)}${until ? ` until ${until}` : ''}</span>`;
+      })
+      .join('');
   }
 
   // Catalogue mode reveals the (already globally sorted) list CATALOG_PAGE_SIZE cards at a time; any
@@ -519,12 +554,8 @@
     card.setAttribute('role', 'button');
     card.setAttribute('aria-label', `${movie.title} details`);
 
-    const activeBadges = movie.badges
-      ? Object.entries(movie.badges)
-          .filter(([, on]) => on)
-          .map(([key]) => `<span class="badge badge-${key}">${badgeLabel(key)}</span>`)
-          .join('')
-      : '';
+    const activeBadges = serviceBadges(movie);
+
 
     const key = movieKey(movie);
     const flags = StreamScoreAPI.getMovieFlags(key);
@@ -600,12 +631,8 @@
       movie.title
     )}`;
 
-    const activeBadges = movie.badges
-      ? Object.entries(movie.badges)
-          .filter(([, on]) => on)
-          .map(([key]) => `<span class="badge badge-${key}">${badgeLabel(key)}</span>`)
-          .join('')
-      : '';
+    const activeBadges = serviceBadges(movie);
+
 
     const detailKey = movieKey(movie);
     const detailFlags = StreamScoreAPI.getMovieFlags(detailKey);
@@ -666,9 +693,14 @@
           }
           <p class="synopsis">${escapeHtml(movie.plot || movie.overview || 'No synopsis available.')}</p>
           <div class="badge-row">${
-            activeBadges || '<span class="hint">Not currently streaming on Netflix, Prime Video, or Disney+ in your region.</span>'
+            activeBadges || '<span class="hint">Not currently streaming on Netflix, Prime Video, Disney+ or Auvio in your region.</span>'
           }</div>
           <div class="external-links">
+            ${
+              movie.auvio
+                ? `<a class="metacritic-link" href="${escapeHtml(movie.auvio.url)}" target="_blank" rel="noopener">Watch on Auvio →</a>`
+                : ''
+            }
             <a class="metacritic-link" href="${metacriticUrl}" target="_blank" rel="noopener">View on Metacritic →</a>
             <a class="metacritic-link" href="${rottenTomatoesUrl}" target="_blank" rel="noopener">View on Rotten Tomatoes →</a>
           </div>
@@ -719,10 +751,14 @@
     state.catalog = null;
     state.catalogMeta = null;
     els.companyList.replaceChildren();
+    state.auvio = new Map();
+    els.auvioChip.hidden = true;
     const data = await StreamScoreAPI.loadCatalog(StreamScoreAPI.getKeys().region);
     if (!data || !Array.isArray(data.movies) || data.movies.length === 0) return;
     const companyNames = data.companies || [];
     state.catalog = data.movies.map((c) => normalizeFromCatalog(c, companyNames));
+    state.auvio = new Map(state.catalog.filter((m) => m.auvio).map((m) => [m.tmdbId, m.auvio]));
+    els.auvioChip.hidden = state.auvio.size === 0;
     state.catalogMeta = {
       region: data.region,
       generatedAt: data.generatedAt,
@@ -846,7 +882,7 @@
       }
       return;
     }
-    // A netflix/prime/disney checkbox changed. The catalogue filters locally; live browsing refetches.
+    // A streaming-service checkbox changed. The catalogue filters locally; live browsing refetches.
     if (isCatalogMode() || state.mode !== 'browse') {
       renderList();
     } else {

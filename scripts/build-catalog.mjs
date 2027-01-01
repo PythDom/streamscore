@@ -11,6 +11,7 @@
 //      MIN_VOTES (default 100, TMDB vote count below which a title is ignored); OUT_DIR (default "data").
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { loadAuvio } from './auvio.mjs';
 
 const TMDB_KEY = process.env.TMDB_API_KEY;
 const OMDB_KEY = process.env.OMDB_API_KEY;
@@ -29,7 +30,7 @@ const TODAY = new Date().toISOString().slice(0, 10);
 
 // Same exact-name matching as the app: TMDB also lists "Netflix Kids", "... with Ads", etc.
 const PROVIDER_NAMES = { netflix: 'netflix', prime: 'amazon prime video', disney: 'disney plus' };
-const SERVICE_ORDER = ['netflix', 'prime', 'disney'];
+const SERVICE_ORDER = ['netflix', 'prime', 'disney', 'auvio'];
 
 class QuotaError extends Error {}
 
@@ -143,6 +144,31 @@ async function crawlRegion(region) {
   return movies;
 }
 
+// ---- 1b. RTBF Auvio (Belgium only, see auvio.mjs) ---------------------------------------------------------
+
+// Adds Auvio to the Belgian list: films already there gain the service, the others are added, whatever their
+// vote count. `x` is the end of availability, `a` the page on Auvio.
+async function addAuvio(movies) {
+  const file = path.join(OUT_DIR, 'auvio.json');
+  const { films, cache } = await loadAuvio(await readJson(file, null), tmdb);
+  const ids = Object.keys(cache.films).sort((a, b) => Number(a) - Number(b));
+  const lines = ids.map((id) => `"${id}":${JSON.stringify(cache.films[id])}`);
+  await writeIfChanged(file, `{"version":1,"films":{\n${lines.join(',\n')}\n}}\n`);
+  for (const film of films) {
+    let entry = movies.get(film.tmdb);
+    if (!entry) {
+      entry = { id: film.tmdb, t: film.t, y: film.y, p: film.p, v: film.v, s: new Set() };
+      movies.set(film.tmdb, entry);
+    }
+    entry.s.add('auvio');
+    // The same film can be listed twice (two broadcasts): keep the one available longest.
+    if (!entry.x || Date.parse(film.until) > Date.parse(entry.x)) {
+      entry.x = film.until;
+      entry.a = film.path;
+    }
+  }
+}
+
 // ---- 2. Scores (OMDb), shared across regions --------------------------------------------------------------
 
 function parseOmdb(data) {
@@ -194,10 +220,11 @@ async function fillScores(allMovies, scores) {
     scores[m.id] = { ...old, ...details, i: details.i ?? old.i ?? null };
   });
 
+  // Auvio films are only there for days or weeks, so they go ahead of others in the same tier.
   const due = allMovies
     .map((m) => ({ m, tier: checkTier(scores[m.id]) }))
     .filter((x) => x.tier >= 0)
-    .sort((a, b) => a.tier - b.tier || b.m.v - a.m.v);
+    .sort((a, b) => a.tier - b.tier || Number(b.m.auvio || false) - Number(a.m.auvio || false) || b.m.v - a.m.v);
   console.log(`${due.length} titles due for an OMDb check (budget ${OMDB_BUDGET})`);
 
   let calls = 0;
@@ -268,7 +295,7 @@ async function catalogFileText(region, movies, scores, previousText) {
     return {
       id: m.id, i: s.i || undefined, t: m.t, y: m.y, p: m.p, s: SERVICE_ORDER.filter((k) => m.s.has(k)), v: m.v,
       d: s.d || undefined, k: s.pc && s.pc.length ? s.pc.map(indexOf) : undefined,
-      m: s.m, r: s.r, g: s.g && s.g.length ? s.g : undefined, c: s.c,
+      m: s.m, r: s.r, g: s.g && s.g.length ? s.g : undefined, c: s.c, x: m.x, a: m.a,
     };
   });
   const checked = list.filter((m) => m.c).length;
@@ -290,6 +317,7 @@ async function main() {
 
   const perRegion = {};
   for (const region of REGIONS) perRegion[region] = await crawlRegion(region);
+  if (perRegion.BE) await addAuvio(perRegion.BE);
 
   // Sanity check: a partial TMDB answer must not wipe a good catalogue.
   for (const region of REGIONS) {
@@ -303,7 +331,8 @@ async function main() {
   for (const movies of Object.values(perRegion)) {
     for (const m of movies.values()) {
       const seen = all.get(m.id);
-      if (!seen || m.v > seen.v) all.set(m.id, { id: m.id, v: m.v });
+      const auvio = m.s.has('auvio') || Boolean(seen && seen.auvio);
+      all.set(m.id, { id: m.id, v: Math.max(m.v, seen ? seen.v : 0), auvio });
     }
   }
   try {

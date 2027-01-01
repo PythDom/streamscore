@@ -67,8 +67,20 @@ paging.
   lookups for titles it doesn't share with the others) and keep the
   "Streaming region" in Settings in step. Other knobs (`MIN_VOTES`,
   `OMDB_BUDGET`) are described at the top of the script.
-- The catalogue only contains movies on those three services; use search for
-  anything else.
+- The catalogue only contains movies on those three services (plus RTBF Auvio
+  in Belgium, below); use search for anything else.
+
+## RTBF Auvio (Belgium)
+
+`scripts/auvio.mjs`, run by the nightly build when `BE` is one of the regions,
+adds the films currently free on RTBF Auvio. TMDB has an "RTBF Auvio"
+provider, but its data is badly out of date, so the list is read from the
+service behind auvio.rtbf.be's Films page. That service is **not a documented
+API** and RTBF's terms allow reuse of their content for private use only; only
+the matched TMDB id, the end date and the link are stored (no Auvio text or
+images). Each film is matched to TMDB by title plus director or actors (and
+length), and unmatched films are left out. Results are cached in
+`data/auvio.json`. If the service changes, the build warns and carries on.
 
 ## Setup
 

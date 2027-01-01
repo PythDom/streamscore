@@ -59,6 +59,7 @@ services, and links to the movie's Metacritic and Rotten Tomatoes search pages.
 | Control | What it does |
 | --- | --- |
 | Netflix, Amazon Prime Video, Disney+ | Show movies on any ticked service. With none ticked, no service restriction is applied. |
+| RTBF Auvio | Films free on RTBF Auvio. The option only appears when the region is **BE**. The card shows how long the film stays, and the details have a "Watch on Auvio" link. |
 | Only selected services | Hides search results that are not on a ticked service (the catalogue list already follows the ticks). |
 | Hide seen | Hides movies you marked as Seen. |
 | Hide "don't want to see" | Hides movies you marked that way. |
@@ -110,6 +111,12 @@ search it fetches the next page of results.
 - **Tuning**: `MIN_VOTES` (default 100) and `OMDB_BUDGET` (default 900) are described at the top of
   `scripts/build-catalog.mjs`.
 
+### RTBF Auvio (Belgium)
+- **What it contains**: the films shown on Auvio's Films page that are free to watch. Series, shows, live TV, short films, documentaries under 50 minutes and the paid Sooner titles are left out.
+- **Where it comes from**: the nightly build reads the service behind auvio.rtbf.be (TMDB's own Auvio list is badly out of date) and matches each film to TMDB by title, director, actors and length. A film it cannot match is not shown.
+- **Freshness**: rights on Auvio often last only a few days or weeks. The app hides a film once its end date has passed, but a film added today appears after the next nightly build.
+- **If it stops working**: the service is not an official API. If it changes, the build warns and keeps the films it already knew until they expire; the rest of the catalogue is not affected.
+
 ## 5. The Android app
 
 - **Install**: download `StreamScore-<version>.apk` from the Releases page and open it. Android may ask you
@@ -145,6 +152,7 @@ your marks start empty.
 | The web app and Android project | `index.html`, `css/`, `js/`, `assets/`, `android/` | Contains no keys. |
 | Catalogue | `data/catalog-US.json`, `data/catalog-BE.json` | Public movie data, rewritten by the nightly build. |
 | Lookup progress | `data/scores.json` | Remembers which titles have scores, shared by regions. |
+| Auvio films | `data/auvio.json` | Which films are on Auvio, until when, and the link to each. Public, like the catalogue. |
 | APK files | **Releases** (`apk-1.N`) | One new release per Android build. |
 | `TMDB_API_KEY`, `OMDB_API_KEY` | Repository **secrets** | Used only by the nightly build. Their values cannot be read back; replace them with `gh secret set NAME --repo PythDom/streamscore`. |
 | `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD` | Repository **secrets** | Used to sign the APK. |
@@ -184,7 +192,7 @@ your marks start empty.
 
 ## 9. Limits to know about
 
-- Only **Netflix, Prime Video and Disney+**, only titles included in a **subscription** (not rental or
+- Only **Netflix, Prime Video and Disney+**, plus **RTBF Auvio** in Belgium; only titles included in a **subscription** or free on Auvio (not rental or
   purchase), and only the regions in the catalogue.
 - Scores come from OMDb, which sometimes lags Metacritic or lacks Rotten Tomatoes. Per-critic scores (for
   example one named critic's own rating) are not available from any API used here.
